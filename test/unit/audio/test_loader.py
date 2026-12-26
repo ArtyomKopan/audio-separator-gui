@@ -8,16 +8,13 @@ from unittest.mock import patch
 
 import pytest
 
-from app.audio.loader import AudioFile, AudioLoadError, AudioLoader, SUPPORTED_FORMATS
-from app.core.separator_stub import SeparatorStub
+from app.audio.loader import AudioLoadError, AudioLoader, SUPPORTED_FORMATS
 
 # ---------------------------------------------------------------------------
 # Constants / helpers
 # ---------------------------------------------------------------------------
 
 ENV_PY = "src/app"  # documentation only
-
-
 def make_file(tmp_path: Path, name: str, content: bytes = b"data") -> Path:
     """Create an empty placeholder file in *tmp_path*."""
     file_path = tmp_path / name
@@ -96,11 +93,6 @@ class TestFormatValidation:
         assert len(result) == 3
 
 
-# ---------------------------------------------------------------------------
-# Metadata reading
-# ---------------------------------------------------------------------------
-
-
 class TestMetadata:
     """Metadata extraction of AudioLoader."""
 
@@ -174,40 +166,3 @@ class _FakeMutagen:
     class _Info:
         def __init__(self, length: float) -> None:
             self.length = length
-
-
-# ---------------------------------------------------------------------------
-# Separator stub
-# ---------------------------------------------------------------------------
-
-
-class TestSeparatorStub:
-    """Behaviour of SeparatorStub."""
-
-    def _audio(self, tmp_path: Path, name: str = "track") -> AudioFile:
-        return AudioFile(
-            path=tmp_path / f"{name}.mp3",
-            format="mp3",
-            size_bytes=1024,
-            duration_seconds=180.0,
-            sample_rate=44100,
-            channels=2,
-        )
-
-    def test_default_two_stems(self, tmp_path):
-        stub = SeparatorStub()
-        stems = stub.separate(self._audio(tmp_path, "mix"))
-        assert [s.name for s in stems] == ["Vocals", "Instrumental"]
-        assert all(s.path.suffix == ".wav" for s in stems)
-        assert all("stub_output" in str(s.path) for s in stems)
-
-    def test_four_stems_on_hinted_name(self, tmp_path):
-        stub = SeparatorStub()
-        stems = stub.separate(self._audio(tmp_path, "drum_heavy_mix"))
-        assert [s.name for s in stems] == ["Vocals", "Drums", "Bass", "Other"]
-
-    def test_no_file_io(self, tmp_path):
-        stub = SeparatorStub()
-        audio = self._audio(tmp_path, "mix")
-        stub.separate(audio)
-        assert not (tmp_path / "stub_output").exists()

@@ -1,24 +1,25 @@
-"""Application entry point.
-
-Phase 1: skeleton only — no GUI yet.  Instantiating the loader and the
-stub separator verifies that imports are wired correctly.
-"""
+"""Application entry point."""
 
 from __future__ import annotations
 
-from app.audio.loader import AudioLoader
-from app.core.separator_stub import SeparatorStub
+import sys
+
+from PySide6.QtWidgets import QApplication
+
+from app.ui.i18n import load_saved_language, make_translator
+from app.ui.main_window import MainWindow
 
 
 def main() -> int:
-    """Minimal entry point; returns a process exit code."""
-    loader = AudioLoader()
-    separator = SeparatorStub()
-    print(  # noqa: T201
-        f"audio-separator-gui skeleton ready: "
-        f"{len(loader.supported_formats)} formats, separator={type(separator).__name__}"
-    )
-    return 0
+    """Create the Qt application and show the main window."""
+    app = QApplication(sys.argv)
+    translator = make_translator(load_saved_language())
+    if translator is not None:
+        app.installTranslator(translator)
+
+    window = MainWindow()
+    window.show()
+    return app.exec()
 
 
 if __name__ == "__main__":
