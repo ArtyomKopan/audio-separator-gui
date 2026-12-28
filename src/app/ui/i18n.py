@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QCoreApplication, QSettings, QTranslator
+from pathlib import Path
+
+from PySide6.QtCore import QCoreApplication, QLocale, QSettings, QTranslator
 
 #: Supported UI languages (BCP-47 codes used for QLocale).
 LANGUAGES: tuple[str, ...] = ("en", "ru")
+
+#: Directory containing compiled ``.qm`` translations.
+_TRANSLATIONS_DIR = Path(__file__).resolve().parent.parent / "translations"
 
 #: QSettings key storing the selected language.
 LANGUAGE_SETTING_KEY = "ui/language"
@@ -37,9 +42,9 @@ def make_translator(language: str, translations_dir: str | None = None) -> QTran
     """
     if language == "en":
         return None
-    base = translations_dir or ":/i18n"
+    base = translations_dir or str(_TRANSLATIONS_DIR)
     translator = QTranslator()
-    if translator.load(f"{base}/app_{language}.qm"):
+    if translator.load(QLocale(), "app", "_", base):
         QCoreApplication.installTranslator(translator)
         return translator
     return None

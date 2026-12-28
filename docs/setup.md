@@ -34,6 +34,39 @@ script (installed with the `audio-separator` pip package) invoked via
 `QProcess`. Ensure the script is on `PATH` (the pip `Scripts` dir) or
 configure the executable path.
 
+## Packaging
+
+Build the one-dir bundle:
+
+    powershell -ExecutionPolicy Bypass -File packaging/build.ps1
+
+Output lands in `dist/audio-separator-gui/`. **Not bundled:** ML models
+(downloaded to the model dir at first use) and `ffmpeg` — both must be
+available on the target machine. Verify a build with:
+
+    dist\audio-separator-gui\audio-separator-gui.exe --smoke
+
+## Translations
+
+UI strings use `tr()`. To update translations after changing the UI:
+
+    pyside6-lupdate src\app\ui\main_window.py src\app\ui\options_panel.py -extensions py -ts src\app\translations\app_en.ts src\app\translations\app_ru.ts
+    # fill in <translation> entries in app_ru.ts
+    pyside6-lrelease src\app\translations\app_ru.ts src\app\translations\app_ru.qm
+    pyside6-lrelease src\app\translations\app_en.ts src\app\translations\app_en.qm
+
+## Known DLL-conflict pitfalls (Windows)
+
+- **Do not mix conda and venv DLL directories.** torch inside a venv
+  created from a conda env adds the conda env's `Library\bin` to its DLL
+  search path; a stub `libiomp5md.dll` shipped by conda then shadows
+  torch's real Intel OpenMP ("DLL load failed ... procedure not found").
+  Fix: delete/rename `Library\bin\libiomp5md.dll` in the conda env (or
+  create the venv from a python.org interpreter instead).
+- The GUI sanitizes the separation child process' PATH (strips foreign
+  conda `Library\bin` entries), so the CLI subprocess is protected, but
+  the GUI process itself should be launched from a coherent environment.
+
 ## Tests
 
 - Unit tests (mocked): `pytest test/unit`

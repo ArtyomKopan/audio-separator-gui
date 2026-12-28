@@ -7,13 +7,15 @@ supports cancellation.
 
 from __future__ import annotations
 
-import shutil
+import os
+import re
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QProcess, Signal
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Signal
 
 from app.core.cli_args import build_cli_args
+from app.core.cli_resolver import resolve_cli_program
 from app.models.common import ProgressUpdate, SeparationOptions, Stem
 
 #: Regex fragments for parsing CLI output.
@@ -34,8 +36,11 @@ class QProcessRunner(QObject):
     finishedWithStems = Signal(list)  # list[Stem]
     failed = Signal(str)
 
+    #: Number of last output lines kept for error reporting.
+    OUTPUT_TAIL_LINES = 40
+
     def __init__(self, parent: QObject | None = None,
-                 program: str = "audio-separator") -> None:
+                 program: str | None = None) -> None:
         """Create a runner; *program* may point to a custom CLI executable."""
         super().__init__(parent)
         self._program = program
@@ -46,6 +51,7 @@ class QProcessRunner(QObject):
         self._last_percent: int | None = None
         self._last_stage = "starting"
         self._cancelled = False
+        self._output_tail: list[str] = []
 
     # -- public API ----------------------------------------------------------
 
@@ -64,13 +70,18 @@ class QProcessRunner(QObject):
         self._cancelled = False
         self._last_percent = None
         self._last_stage = "starting"
+        self._output_tail = []
         self._output_dir = Path(options.output_dir)
         self._input_stem = audio_file.stem
         self._started_at = time.time()
 
         process = QProcess(self)
+        self._program = resolve_cli_program(self._program)
         process.setProgram(self._program)
         process.setArguments(build_cli_args(options, audio_file))
+        environment = QProcessEnvironment.systemEnvironment()
+        environment.insert("PATH", self._clean_path_string(self._program))
+        process.setProcessEnvironment(environment)
         process.setProcessChannelMode(QProcess.MergedChannels)
         process.readyReadStandardOutput.connect(self._on_output)
         process.finished.connect(self._on_finished)
@@ -88,6 +99,29 @@ class QProcessRunner(QObject):
 
     # -- internals ------------------------------------------------------------
 
+    @classmethod
+    def _clean_path_string(cls, cli_program: str) -> str:
+        """PATH for the child CLI, free of foreign conda/venv DLL dirs.
+
+        Conda's ``Library\\bin`` (and similar vendored DLL directories of
+        *other* environments) can shadow DLLs the CLI's torch needs
+        ("procedure not found").  The CLI's own directory is prepended;
+        foreign DLL directories are dropped.
+        """
+        parts = [
+            p for p in os.environ.get("PATH", "").split(os.pathsep) if p
+        ]
+        kept = [p for p in parts if not cls._is_foreign_dll_dir(Path(p))]
+        cli_dir = str(Path(cli_program).parent)
+        if cli_dir not in kept:
+            kept.insert(0, cli_dir)
+        return os.pathsep.join(kept)
+
+    @staticmethod
+    def _is_foreign_dll_dir(path: Path) -> bool:
+        """True for conda-style ``Library\\bin`` dirs of other environments."""
+        return path.name.lower() == "bin" and path.parent.name.lower() == "library"
+
     def _on_output(self) -> None:
         """Parse newly available CLI output for stage/percent updates."""
         if self._process is None:
@@ -97,6 +131,10 @@ class QProcessRunner(QObject):
         )
         for line in text.splitlines():
             self._parse_line(line.strip())
+            if line.strip():
+                self._output_tail.append(line.strip())
+        if len(self._output_tail) > self.OUTPUT_TAIL_LINES:
+            del self._output_tail[:-self.OUTPUT_TAIL_LINES]
 
     def _parse_line(self, line: str) -> None:
         """Update stage/percent from one output line."""
@@ -126,13 +164,10 @@ class QProcessRunner(QObject):
     def _on_error(self, error) -> None:  # noqa: ANN001 - QProcess::ProcessError
         """Handle process-level errors (e.g. CLI not found)."""
         if error == QProcess.FailedToStart:
-            if shutil.which(self._program) is None:
-                self.failed.emit(
-                    f"audio-separator CLI not found: '{self._program}'. "
-                    "Install the package or pass the full executable path."
-                )
-            else:
-                self.failed.emit("audio-separator failed to start")
+            self.failed.emit(
+                f"Could not start audio-separator ({self._program}). "
+                "Check that the CLI is installed."
+            )
             self._process = None
 
     def _on_finished(self, exit_code: int, _status) -> None:  # noqa: ANN001
@@ -148,8 +183,12 @@ class QProcessRunner(QObject):
             return
 
         if exit_code != 0:
-            self._emit_progress("failed", None, f"Exit code {exit_code}")
-            self.failed.emit(f"audio-separator exited with code {exit_code}")
+            tail = "\n".join(self._output_tail[-10:])
+            message = f"audio-separator exited with code {exit_code}"
+            if tail:
+                message = f"{message}\nLast CLI output:\n{tail}"
+            self._emit_progress("failed", None, message)
+            self.failed.emit(message)
             return
 
         stems = self._collect_stems()
@@ -168,13 +207,15 @@ class QProcessRunner(QObject):
                 continue
             if path.stat().st_mtime < self._started_at:
                 continue
-            stem_name = self._stem_name_from(path.name)
-            stems.append(Stem(name=stem_name, path=path))
+            stems.append(Stem(name=self.stem_name_from(path.name), path=path))
         return stems
 
     @staticmethod
-    def _stem_name_from(file_name: str) -> str:
-        """Extract the stem name from ``{input}_{stem}.{ext}``."""
+    def stem_name_from(file_name: str) -> str:
+        """Extract the stem name from ``{input}_({stem})_{model}.{ext}``."""
+        match = re.search(r"\(([^)]+)\)", file_name)
+        if match:
+            return match.group(1)
         base = file_name.rsplit(".", 1)[0]
         parts = base.split("_", 1)
         return parts[1] if len(parts) > 1 else base

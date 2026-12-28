@@ -9,3 +9,5 @@ dist/
 commit_info/
 temp/
 test/fixtures/
+
+.idea/

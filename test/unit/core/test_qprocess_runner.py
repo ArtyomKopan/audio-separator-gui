@@ -30,6 +30,10 @@ def test_run_starts_process_with_cli_args(qtbot, runner, tmp_path, mocker):
     process = mocker.MagicMock()
     process.state.return_value = QProcess.NotRunning
     mocker.patch("app.core.qprocess_runner.QProcess", return_value=process)
+    mocker.patch(
+        "app.core.qprocess_runner.resolve_cli_program",
+        return_value="C:/cli/audio-separator.exe",
+    )
 
     audio = tmp_path / "song.mp3"
     audio.write_bytes(b"x")
@@ -39,7 +43,7 @@ def test_run_starts_process_with_cli_args(qtbot, runner, tmp_path, mocker):
 
     process.start.assert_called_once()
     assert "--model_filename" in process.setArguments.call_args[0][0]
-    assert process.setProgram.call_args[0][0] == "audio-separator"
+    assert process.setProgram.call_args[0][0] == "C:/cli/audio-separator.exe"
 
 
 def test_progress_parsed_from_tqdm_lines(qtbot, runner, mocker):
@@ -137,3 +141,56 @@ def test_cancel_reports_as_failed(qtbot, runner):
 
 def test_is_running_false_initially(runner):
     assert not runner.is_running
+
+
+def test_failure_message_includes_output_tail(qtbot, runner):
+    runner._process = MagicMock()
+    runner._cancelled = False
+    runner._output_tail = ["2026 ERROR boom happened", "traceback line"]
+    with qtbot.waitSignal(runner.failed) as blocker:
+        runner._on_finished(1, None)
+    message = blocker.args[0]
+    assert "code 1" in message
+    assert "ERROR boom happened" in message
+
+
+def test_stem_name_from_real_cli_pattern(runner):
+    assert runner.stem_name_from("sine_1s_(Vocals)_1_HP-UVR.flac") == "Vocals"
+    assert runner.stem_name_from("sine_1s_(Instrumental)_1_HP-UVR.flac") == "Instrumental"
+    assert runner.stem_name_from("song_Other.wav") == "Other"
+    assert runner.stem_name_from("song.wav") == "song"
+
+
+def test_output_tail_is_trimmed(runner, mocker):
+    process = mocker.MagicMock()
+    process.readAllStandardOutput.return_value = b"l1\nl2\nl3\n"
+    runner._process = process
+    runner.OUTPUT_TAIL_LINES = 2
+    runner._on_output()
+    assert runner._output_tail == ["l2", "l3"]
+
+
+def test_clean_path_drops_foreign_conda_dll_dirs(runner, mocker):
+    mocker.patch.dict(
+        os.environ,
+        {
+            "PATH": os.pathsep.join(
+                [
+                    r"C:\anaconda3\envs\other\Library\bin",
+                    r"C:\Windows\System32",
+                    r"C:\Users\me\.venv\Scripts",
+                ]
+            )
+        },
+        clear=False,
+    )
+    cleaned = runner._clean_path_string(r"C:\Users\me\.venv\Scripts\audio-separator.exe")
+    parts = cleaned.split(os.pathsep)
+    assert r"C:\anaconda3\envs\other\Library\bin" not in parts
+    assert r"C:\Windows\System32" in parts
+    assert r"C:\Users\me\.venv\Scripts" in parts  # already present, kept
+
+
+def test_clean_path_prepends_cli_dir(runner):
+    cleaned = runner._clean_path_string(r"C:\some\dir\cli.exe")
+    assert cleaned.split(os.pathsep)[0] == r"C:\some\dir"

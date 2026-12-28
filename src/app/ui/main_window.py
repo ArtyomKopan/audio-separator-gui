@@ -26,7 +26,9 @@ from app.audio.loader import AudioFile, AudioLoader, AudioLoadError
 from app.models.common import ProgressUpdate, SeparationOptions
 from app.models.model_catalog import ModelCatalog
 from app.core.qprocess_runner import QProcessRunner
+from app.ui.i18n import save_language
 from app.ui.options_panel import OptionsPanel
+from app.utils.resources import check_disk_space, check_vram, is_ffmpeg_available, model_file_dir
 
 AUDIO_FILE_FILTER = (
     "Audio files (*.mp3 *.m4a *.flac *.alac *.aac *.wav *.ogg);;All files (*)"
@@ -94,6 +96,7 @@ class MainWindow(QMainWindow):
         left_layout.addWidget(self.model_warning_label)
         left_layout.addWidget(self.options_panel)
         left_layout.addStretch(1)
+        self._build_menu()
 
         right = QWidget(self)
         right_layout = QVBoxLayout(right)
@@ -122,6 +125,26 @@ class MainWindow(QMainWindow):
         self.runner.finishedWithStems.connect(self._on_finished)
         self.runner.failed.connect(self._on_failed)
 
+    def _build_menu(self) -> None:
+        """Create the menu bar (language switcher)."""
+        menu_bar = self.menuBar()
+        language_menu = menu_bar.addMenu(self.tr("Language"))
+        for code, label in (("en", "English"), ("ru", "Русский")):
+            action = language_menu.addAction(label)
+            action.setData(code)
+            action.triggered.connect(
+                lambda _checked, code=code: self._on_language_selected(code)
+            )
+
+    def _on_language_selected(self, code: str) -> None:
+        """Persist the chosen language; a restart applies it."""
+        save_language(code)
+        QMessageBox.information(
+            self,
+            self.tr("Language"),
+            self.tr("Language saved. Restart the application to apply it."),
+        )
+
     # -- model list -------------------------------------------------------------
 
     def _populate_models(self) -> None:
@@ -129,12 +152,27 @@ class MainWindow(QMainWindow):
         try:
             models = self.catalog.get_models()
         except Exception as exc:  # pylint: disable=broad-exception-caught
-            self.model_warning_label.setText(f"Could not load model list: {exc}")
+            self.model_warning_label.setText(
+                self.tr("Could not load model list: {error}").format(error=exc)
+            )
             return
 
         self.model_combo.clear()
         for model in sorted(models, key=lambda m: m.display_name.lower()):
             self.model_combo.addItem(model.display_name, model.filename)
+        self.model_combo.currentIndexChanged.connect(self._on_model_changed)
+        self._on_model_changed()
+
+    def _on_model_changed(self) -> None:
+        """Check resources for the selected model and show warnings."""
+        warnings = []
+        disk_warning = check_disk_space(model_file_dir())
+        if disk_warning:
+            warnings.append(disk_warning)
+        vram_warning = check_vram()
+        if vram_warning:
+            warnings.append(vram_warning)
+        self.model_warning_label.setText("\n".join(warnings))
 
     # -- file management ----------------------------------------------------------
 
@@ -183,10 +221,20 @@ class MainWindow(QMainWindow):
             output_dir=output_dir,
         )
         self.options_panel.apply_to(options)
+        if options.output_format.upper() == "MP3" and not is_ffmpeg_available():
+            QMessageBox.warning(
+                self,
+                self.tr("ffmpeg required"),
+                self.tr(
+                    "MP3 export requires ffmpeg on PATH. Install ffmpeg or "
+                    "choose another output format."
+                ),
+            )
+            return
         try:
             options.validate()
         except ValueError as exc:
-            QMessageBox.warning(self, "Invalid options", str(exc))
+            QMessageBox.warning(self, self.tr("Invalid options"), str(exc))
             return
 
         self._running = True

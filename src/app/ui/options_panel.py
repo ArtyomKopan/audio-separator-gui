@@ -61,6 +61,11 @@ class OptionsPanel(QWidget):
         self.preset_line = QLineEdit(self.group)
         self.preset_line.setPlaceholderText("e.g. karaoke")
 
+        self.format_combo = QComboBox(self.group)
+        self.format_combo.addItem("FLAC", "FLAC")
+        self.format_combo.addItem("MP3", "MP3")
+        self.format_combo.addItem("WAV", "WAV")
+
         self.bitrate_edit = QLineEdit(self.group)
         self.bitrate_edit.setPlaceholderText("320k")
         self.bitrate_edit.setText("320k")
@@ -74,7 +79,8 @@ class OptionsPanel(QWidget):
         form.addRow("Chunk duration", self.chunk_spin)
         form.addRow("Ensemble algorithm", self.algorithm_combo)
         form.addRow("Ensemble preset", self.preset_line)
-        form.addRow("Output bitrate", self.bitrate_edit)
+        form.addRow("Output format", self.format_combo)
+        form.addRow("Output bitrate (MP3)", self.bitrate_edit)
         form.addRow("VR batch size", self.batch_spin)
 
         layout = QFormLayout(self)
@@ -98,6 +104,7 @@ class OptionsPanel(QWidget):
             "chunk_duration": chunk if chunk > 0 else None,
             "ensemble_algorithm": self.algorithm_combo.currentData(),
             "ensemble_preset": self.preset_line.text().strip() or None,
+            "output_format": self.format_combo.currentData() or "FLAC",
             "output_bitrate": self.bitrate_edit.text().strip() or None,
             "vr_batch_size": self.batch_spin.value(),
         }
